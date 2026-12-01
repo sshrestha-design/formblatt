@@ -1,7 +1,7 @@
 // ── Formblatt Offline Service Worker (sw.js) ──────────────────────────
 // Enables 100% client-side offline execution (PWA) — works in Airplane Mode.
 
-const CACHE_NAME = "formblatt-cache-v3.14";
+const CACHE_NAME = "formblatt-cache-v3.15";
 const STATIC_ASSETS = [
     "/",
     "/index.html",
@@ -20,6 +20,8 @@ const STATIC_ASSETS = [
     "/vendor/lucide.min.js",
     "/vendor/fontkit.umd.min.js",
     "/vendor/ort.all.min.js",
+    "/vendor/ort-wasm-simd-threaded.wasm",
+    "/vendor/ort-wasm-simd-threaded.mjs",
     "/assets/templates/blank.pdf",
     "/assets/templates/weeklySchedule.pdf",
     "/assets/templates/w9.pdf",
