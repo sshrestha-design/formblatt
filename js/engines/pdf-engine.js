@@ -110,7 +110,14 @@ export async function renderPage(forceRerender = false) {
         offscreenCanvas.height = viewport.height;
         const offscreenCtx = offscreenCanvas.getContext("2d");
 
-        renderTask = currentRenderPage.render({ canvasContext: offscreenCtx, viewport: viewport });
+        const disableAnnotationMode = (typeof window !== "undefined" && window.pdfjsLib?.AnnotationMode?.DISABLE !== undefined)
+            ? window.pdfjsLib.AnnotationMode.DISABLE
+            : 0;
+        renderTask = currentRenderPage.render({
+            canvasContext: offscreenCtx,
+            viewport: viewport,
+            annotationMode: disableAnnotationMode
+        });
         await renderTask.promise;
 
         // Atomic swap to visible canvas without any white flash
