@@ -81,7 +81,9 @@ function createServerOnPort(port) {
                 "Content-Length": stats.size,
                 "Content-Type": contentType,
                 "Accept-Ranges": "bytes",
-                "Cache-Control": "no-cache, must-revalidate"
+                "Cache-Control": "no-cache, must-revalidate",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Embedder-Policy": "credentialless"
             });
 
             const stream = fs.createReadStream(filePath);
