@@ -1,5 +1,5 @@
 // ── pdf-lib AcroForm Compiler & Exporter (js/engines/acroform-builder.js) ─
-import { state, sortFieldsByReadingOrder, evaluateCalculations } from "../core/state.js";
+import { state, sortFieldsByReadingOrder, evaluateCalculations, FORMULA_RESERVED_IDENTIFIERS } from "../core/state.js";
 import { showToast } from "../utils/toast.js";
 import { loadPdfLibraries } from "./pdf-engine.js";
 
@@ -89,6 +89,16 @@ export function compileFormulaToAcroJs(field, allFields = []) {
         return `if (typeof AFSimple_Calculate === "function") { AFSimple_Calculate("PRD", new Array(${fieldList})); } else { var p = 1, found = false; var flds = [${fieldList}]; for (var i = 0; i < flds.length; i++) { var f = this.getField(flds[i]); if (f && f.value !== null && f.value !== undefined && f.value !== "") { var v = parseFloat(("" + f.value).replace(/[^0-9.-]/g, "")); if (!isNaN(v)) { p *= v; found = true; } } } event.value = found ? p : 0; }`;
     }
 
+    if (calcType === "avg") {
+        const fieldList = targets.map(fn => JSON.stringify(fn.replace(/[^a-zA-Z0-9_-]/g, "_"))).join(", ");
+        return `if (typeof AFSimple_Calculate === "function") { AFSimple_Calculate("AVG", new Array(${fieldList})); } else { var s = 0, cnt = 0; var flds = [${fieldList}]; for (var i = 0; i < flds.length; i++) { var f = this.getField(flds[i]); if (f && f.value !== null && f.value !== undefined && f.value !== "") { var v = parseFloat(("" + f.value).replace(/[^0-9.-]/g, "")); if (!isNaN(v)) { s += v; cnt++; } } } event.value = cnt > 0 ? (s / cnt) : 0; }`;
+    }
+
+    if (calcType === "diff") {
+        const fieldList = targets.map(fn => JSON.stringify(fn.replace(/[^a-zA-Z0-9_-]/g, "_"))).join(", ");
+        return `var flds = [${fieldList}]; var res = 0; for (var i = 0; i < flds.length; i++) { var f = this.getField(flds[i]); var v = (f && f.value !== null && f.value !== undefined && f.value !== "") ? parseFloat(("" + f.value).replace(/[^0-9.-]/g, "")) : 0; if (isNaN(v)) v = 0; if (i === 0) res = v; else res -= v; } event.value = res;`;
+    }
+
     if (calcType === "tax") {
         const baseField = (field.calculationTaxBaseField || targets[0] || "").replace(/[^a-zA-Z0-9_-]/g, "_");
         const rate = parseFloat(field.calculationTaxRate) || 0;
@@ -104,10 +114,23 @@ export function compileFormulaToAcroJs(field, allFields = []) {
     if (calcType === "custom" && field.calculationFormula) {
         const expr = field.calculationFormula.trim();
         const tokens = expr.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
-        const reserved = new Set(["Math", "Number", "parseInt", "parseFloat", "min", "max", "round", "abs", "floor", "ceil", "SUM", "PROD", "true", "false", "null", "undefined"]);
-        const uniqueTokens = Array.from(new Set(tokens)).filter(t => !reserved.has(t));
-        
-        let jsPre = "";
+        const uniqueTokens = Array.from(new Set(tokens)).filter(t => !FORMULA_RESERVED_IDENTIFIERS.has(t));
+
+        const usesFunc = /\b(SUM|PROD|AVG|MIN|MAX|ROUND|ABS|FLOOR|CEIL|sum|prod|avg|min|max|round|abs|floor|ceil)\s*\(/.test(expr);
+        const fnHelpers = usesFunc
+            ? `function SUM(){var s=0;for(var i=0;i<arguments.length;i++){s+=Number(arguments[i])||0;}return s;}\n` +
+              `function PROD(){var p=arguments.length?1:0;for(var i=0;i<arguments.length;i++){p*=Number(arguments[i])||0;}return p;}\n` +
+              `function AVG(){return arguments.length?SUM.apply(null,arguments)/arguments.length:0;}\n` +
+              `function MIN(){return arguments.length?Math.min.apply(null,arguments):0;}\n` +
+              `function MAX(){return arguments.length?Math.max.apply(null,arguments):0;}\n` +
+              `function ROUND(v,d){var f=Math.pow(10,Number(d)||0);return Math.round((Number(v)||0)*f)/f;}\n` +
+              `function ABS(v){return Math.abs(Number(v)||0);}\n` +
+              `function FLOOR(v){return Math.floor(Number(v)||0);}\n` +
+              `function CEIL(v){return Math.ceil(Number(v)||0);}\n` +
+              `var sum=SUM,prod=PROD,avg=AVG,min=MIN,max=MAX,round=ROUND,abs=ABS,floor=FLOOR,ceil=CEIL;\n`
+            : "";
+
+        let jsPre = fnHelpers;
         uniqueTokens.forEach(tok => {
             const sanitizedTok = tok.replace(/[^a-zA-Z0-9_-]/g, "_");
             jsPre += `var ${sanitizedTok} = (function(th){ var f = th.getField("${sanitizedTok}"); if(!f || f.value === null || f.value === undefined || f.value === "") return 0; var num = parseFloat(("" + f.value).replace(/[^0-9.-]/g, "")); return !isNaN(num) ? num : 0; })(this);\n`;

@@ -482,6 +482,94 @@ export function sortFieldsByReadingOrder(fields, yTolerance = 10) {
     });
 }
 
+export const FORMULA_FUNCTIONS = {
+    SUM: (...args) => args.flat().reduce((a, b) => a + (Number(b) || 0), 0),
+    PROD: (...args) => {
+        const flat = args.flat();
+        return flat.length ? flat.reduce((a, b) => a * (Number(b) || 0), 1) : 0;
+    },
+    AVG: (...args) => {
+        const flat = args.flat();
+        return flat.length ? flat.reduce((a, b) => a + (Number(b) || 0), 0) / flat.length : 0;
+    },
+    MIN: (...args) => {
+        const flat = args.flat().map(Number).filter(n => !isNaN(n));
+        return flat.length ? Math.min(...flat) : 0;
+    },
+    MAX: (...args) => {
+        const flat = args.flat().map(Number).filter(n => !isNaN(n));
+        return flat.length ? Math.max(...flat) : 0;
+    },
+    ROUND: (val, decimals = 2) => {
+        const factor = Math.pow(10, Number(decimals) || 0);
+        return Math.round((Number(val) || 0) * factor) / factor;
+    },
+    ABS: (val) => Math.abs(Number(val) || 0),
+    FLOOR: (val) => Math.floor(Number(val) || 0),
+    CEIL: (val) => Math.ceil(Number(val) || 0)
+};
+
+export const FORMULA_RESERVED_IDENTIFIERS = new Set([
+    "Math", "Number", "parseInt", "parseFloat",
+    "SUM", "PROD", "AVG", "MIN", "MAX", "ROUND", "ABS", "FLOOR", "CEIL",
+    "sum", "prod", "avg", "min", "max", "round", "abs", "floor", "ceil",
+    "true", "false", "null", "undefined"
+]);
+
+/**
+ * Safely evaluates a custom formula expression supporting arithmetic and spreadsheet functions
+ * (SUM, PROD, AVG, MIN, MAX, ROUND, ABS, FLOOR, CEIL).
+ * @param {string} rawFormula
+ * @param {(token: string) => number} resolveVar
+ * @returns {{ valid: boolean, value: number, substitutedExpr: string, error?: string }}
+ */
+export function evaluateCustomFormulaExpression(rawFormula, resolveVar) {
+    const expr = (rawFormula || "").trim();
+    if (!expr) return { valid: true, value: 0, substitutedExpr: "Empty formula" };
+
+    const tokens = expr.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+    let substitutedExpr = expr;
+    for (const tok of tokens) {
+        if (!FORMULA_RESERVED_IDENTIFIERS.has(tok)) {
+            const val = resolveVar(tok);
+            substitutedExpr = substitutedExpr.replace(new RegExp(`\\b${tok}\\b`, "g"), `(${val})`);
+        }
+    }
+
+    // Verify all remaining identifiers are strictly allowed formula functions or Math.*
+    const remainingTokens = substitutedExpr.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+    const allowedRemaining = new Set([
+        "Math", "SUM", "PROD", "AVG", "MIN", "MAX", "ROUND", "ABS", "FLOOR", "CEIL",
+        "sum", "prod", "avg", "min", "max", "round", "abs", "floor", "ceil"
+    ]);
+    const hasDisallowed = remainingTokens.some(t => !allowedRemaining.has(t));
+    if (hasDisallowed || !/^[0-9+\-*/().,\sA-Za-z_]+$/.test(substitutedExpr)) {
+        return { valid: false, value: 0, substitutedExpr, error: "Incomplete expression" };
+    }
+
+    try {
+        const fn = Function(
+            "SUM", "PROD", "AVG", "MIN", "MAX", "ROUND", "ABS", "FLOOR", "CEIL",
+            "sum", "prod", "avg", "min", "max", "round", "abs", "floor", "ceil",
+            `"use strict"; return (${substitutedExpr});`
+        );
+        const result = fn(
+            FORMULA_FUNCTIONS.SUM, FORMULA_FUNCTIONS.PROD, FORMULA_FUNCTIONS.AVG,
+            FORMULA_FUNCTIONS.MIN, FORMULA_FUNCTIONS.MAX, FORMULA_FUNCTIONS.ROUND,
+            FORMULA_FUNCTIONS.ABS, FORMULA_FUNCTIONS.FLOOR, FORMULA_FUNCTIONS.CEIL,
+            FORMULA_FUNCTIONS.SUM, FORMULA_FUNCTIONS.PROD, FORMULA_FUNCTIONS.AVG,
+            FORMULA_FUNCTIONS.MIN, FORMULA_FUNCTIONS.MAX, FORMULA_FUNCTIONS.ROUND,
+            FORMULA_FUNCTIONS.ABS, FORMULA_FUNCTIONS.FLOOR, FORMULA_FUNCTIONS.CEIL
+        );
+        if (typeof result !== "number" || !Number.isFinite(result)) {
+            return { valid: false, value: 0, substitutedExpr, error: "Division by zero or invalid" };
+        }
+        return { valid: true, value: result, substitutedExpr };
+    } catch {
+        return { valid: false, value: 0, substitutedExpr, error: "Incomplete expression" };
+    }
+}
+
 export function evaluateCalculations(fields = state.fields) {
     if (!Array.isArray(fields)) return;
     const calcFields = fields.filter(f => f.calculationType && f.calculationType !== "none");
@@ -513,6 +601,10 @@ export function evaluateCalculations(fields = state.fields) {
             } else if (f.calculationType === "prod") {
                 if (targets.length === 0) res = 0;
                 else res = targets.reduce((prod, t) => prod * getVal(t), 1);
+            } else if (f.calculationType === "avg") {
+                res = targets.length ? (targets.reduce((sum, t) => sum + getVal(t), 0) / targets.length) : 0;
+            } else if (f.calculationType === "diff") {
+                res = targets.length ? targets.slice(1).reduce((acc, t) => acc - getVal(t), getVal(targets[0])) : 0;
             } else if (f.calculationType === "tax") {
                 const baseVal = getVal(f.calculationTaxBaseField || targets[0] || "");
                 const rate = parseFloat(f.calculationTaxRate) || 0;
@@ -522,23 +614,8 @@ export function evaluateCalculations(fields = state.fields) {
                 const rate = parseFloat(f.calculationDiscountRate) || 0;
                 res = baseVal * (rate / 100);
             } else if ((f.calculationType === "custom" || f.calculationFormula) && f.calculationFormula) {
-                const expr = f.calculationFormula.trim();
-                const tokens = expr.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
-                const reserved = new Set(["Math", "Number", "parseInt", "parseFloat", "min", "max", "round", "abs", "floor", "ceil", "SUM", "PROD", "true", "false", "null", "undefined"]);
-                let evalExpr = expr;
-                tokens.forEach(tok => {
-                    if (!reserved.has(tok)) {
-                        const val = getVal(tok);
-                        evalExpr = evalExpr.replace(new RegExp(`\\b${tok}\\b`, "g"), `(${val})`);
-                    }
-                });
-                try {
-                    if (/^[0-9+\-*/().\s]+$/.test(evalExpr)) {
-                        res = Function(`"use strict"; return (${evalExpr})`)();
-                    }
-                } catch(e) {
-                    res = 0;
-                }
+                const evalResult = evaluateCustomFormulaExpression(f.calculationFormula, getVal);
+                res = evalResult.valid ? evalResult.value : 0;
             }
 
             const formattedRes = (Number.isFinite(res) && !Number.isInteger(res)) ? Math.round(res * 100) / 100 : (Number.isFinite(res) ? res : 0);

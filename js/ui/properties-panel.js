@@ -1,4 +1,4 @@
-import { state, getSelectedField, setSelectedField, setSelectedFields, duplicateSelectedFields, createGroupForSelected, ungroupSelected, getRadioGroupName, getRadioGroupFields, selectRadioOption, setRadioGroupMode, toggleCheckboxField, getCheckboxGroupKey, getCheckboxGroupFields, generateFieldId, getVerticallyAlignedColumnSiblings, fillFormulaDownColumn, copyFormulaRecipe, pasteFormulaRecipeToFields, evaluateCalculations, getSampleValueForField } from "../core/state.js";
+import { state, getSelectedField, setSelectedField, setSelectedFields, duplicateSelectedFields, createGroupForSelected, ungroupSelected, getRadioGroupName, getRadioGroupFields, selectRadioOption, setRadioGroupMode, toggleCheckboxField, getCheckboxGroupKey, getCheckboxGroupFields, generateFieldId, getVerticallyAlignedColumnSiblings, fillFormulaDownColumn, copyFormulaRecipe, pasteFormulaRecipeToFields, evaluateCalculations, evaluateCustomFormulaExpression, getSampleValueForField } from "../core/state.js";
 import { saveHistory } from "../core/storage-manager.js";
 import { openSignatureModal } from "./signature-pad.js";
 import { toggleListFormat, addRowToTable, removeRowFromTable, addColumnToTable, removeColumnFromTable, deleteTable } from "../engines/text-engine.js";
@@ -168,6 +168,24 @@ export function updateFormulaLivePreview(field) {
             expressionString = sampleVals.join(" × ");
             evaluatedVal = sampleVals.reduce((a, b) => a * b, 1);
         }
+    } else if (field.calculationType === "avg") {
+        if (targets.length === 0) {
+            expressionString = "No fields selected";
+            evaluatedVal = 0;
+        } else {
+            const sampleVals = targets.map(t => getSampleVal(t));
+            expressionString = `AVG(${sampleVals.join(", ")})`;
+            evaluatedVal = sampleVals.reduce((a, b) => a + b, 0) / sampleVals.length;
+        }
+    } else if (field.calculationType === "diff") {
+        if (targets.length === 0) {
+            expressionString = "No fields selected";
+            evaluatedVal = 0;
+        } else {
+            const sampleVals = targets.map(t => getSampleVal(t));
+            expressionString = sampleVals.join(" − ");
+            evaluatedVal = sampleVals.slice(1).reduce((a, b) => a - b, sampleVals[0]);
+        }
     } else if (field.calculationType === "tax") {
         const baseName = field.calculationTaxBaseField || targets[0] || "subtotal";
         const rate = parseFloat(field.calculationTaxRate !== undefined ? field.calculationTaxRate : 10);
@@ -181,37 +199,11 @@ export function updateFormulaLivePreview(field) {
         expressionString = `${baseVal} × ${rate}%`;
         evaluatedVal = baseVal * (rate / 100);
     } else if (field.calculationType === "custom" && field.calculationFormula) {
-        const rawFormula = field.calculationFormula.trim();
-        if (!rawFormula) {
-            expressionString = "Empty formula";
-            evaluatedVal = 0;
-        } else {
-            const tokens = rawFormula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
-            const reserved = new Set(["Math", "Number", "parseInt", "parseFloat", "min", "max", "round", "abs", "floor", "ceil", "SUM", "PROD", "true", "false", "null", "undefined"]);
-            let substitutedExpr = rawFormula;
-            tokens.forEach(tok => {
-                if (!reserved.has(tok)) {
-                    const sample = getSampleVal(tok);
-                    substitutedExpr = substitutedExpr.replace(new RegExp(`\\b${tok}\\b`, "g"), `${sample}`);
-                }
-            });
-            expressionString = substitutedExpr;
-            try {
-                if (/^[0-9+\-*/().\s]+$/.test(substitutedExpr)) {
-                    evaluatedVal = Function(`"use strict"; return (${substitutedExpr})`)();
-                    if (!Number.isFinite(evaluatedVal)) {
-                        isValid = false;
-                        errorMessage = "Division by zero or invalid";
-                    }
-                } else {
-                    isValid = false;
-                    errorMessage = "Incomplete expression";
-                }
-            } catch (err) {
-                isValid = false;
-                errorMessage = "Incomplete expression";
-            }
-        }
+        const evalResult = evaluateCustomFormulaExpression(field.calculationFormula, getSampleVal);
+        expressionString = evalResult.substitutedExpr;
+        evaluatedVal = evalResult.value;
+        isValid = evalResult.valid;
+        errorMessage = evalResult.error || "";
     } else if (field.calculationType === "custom") {
         expressionString = "Type or insert formula";
         evaluatedVal = 0;
@@ -254,7 +246,7 @@ export const updateCalcVisibility = (calcType) => {
     const calcPreviewCard = document.getElementById("calcPreviewCard");
     const calcActionsGroup = document.getElementById("calcActionsGroup");
 
-    if (calcFieldsGroup) calcFieldsGroup.style.display = (calcType === "sum" || calcType === "prod") ? "block" : "none";
+    if (calcFieldsGroup) calcFieldsGroup.style.display = (calcType === "sum" || calcType === "prod" || calcType === "avg" || calcType === "diff") ? "block" : "none";
     if (calcTaxGroup) calcTaxGroup.style.display = (calcType === "tax") ? "flex" : "none";
     if (calcDiscountGroup) calcDiscountGroup.style.display = (calcType === "discount") ? "flex" : "none";
     if (calcFormulaGroup) calcFormulaGroup.style.display = (calcType === "custom") ? "block" : "none";
@@ -2410,9 +2402,12 @@ export function populateProperties(field) {
 
     if (accCalculation) {
         accCalculation.style.display = (fallbackField.type === "textField" || fallbackField.type === "number") ? "block" : "none";
+        if (calcType !== "none") {
+            accCalculation.classList.remove("collapsed");
+        }
     }
     if (calcFieldsGroup) {
-        calcFieldsGroup.style.display = (calcType === "sum" || calcType === "prod") ? "block" : "none";
+        calcFieldsGroup.style.display = (calcType === "sum" || calcType === "prod" || calcType === "avg" || calcType === "diff") ? "block" : "none";
     }
     if (calcTaxGroup) {
         calcTaxGroup.style.display = (calcType === "tax") ? "flex" : "none";

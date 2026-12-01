@@ -2587,6 +2587,8 @@
                                 <option value="none">None (Regular Input)</option>
                                 <option value="sum">Sum Total (+)</option>
                                 <option value="prod">Line Total / Product (×)</option>
+                                <option value="avg">Average (AVG)</option>
+                                <option value="diff">Difference (−)</option>
                                 <option value="tax">Sales Tax / Percentage (+%)</option>
                                 <option value="discount">Discount Deduction (−%)</option>
                                 <option value="custom">Custom Formula (fx)</option>
@@ -2643,7 +2645,7 @@
 
                         <!-- Quick Operator Pad (for custom formula) -->
                         <div id="calcOperatorsGroup" class="calc-operators-group" style="display: none;">
-                            <label class="prop-label" style="margin-bottom: 2px;">Operators</label>
+                            <label class="prop-label" style="margin-bottom: 2px;">Operators &amp; Functions</label>
                             <div class="calc-operators-pad">
                                 <button type="button" class="calc-op-btn" data-op=" + " title="Add (+)">+</button>
                                 <button type="button" class="calc-op-btn" data-op=" - " title="Subtract (-)">−</button>
@@ -2651,9 +2653,17 @@
                                 <button type="button" class="calc-op-btn" data-op=" / " title="Divide (/)">÷</button>
                                 <button type="button" class="calc-op-btn" data-op="(" title="Open Parenthesis">(</button>
                                 <button type="button" class="calc-op-btn" data-op=")" title="Close Parenthesis">)</button>
+                                <button type="button" class="calc-op-btn" data-op=", " title="Argument Separator (,)">,</button>
                                 <button type="button" class="calc-op-btn" data-op=" / 100" title="Percent (/ 100)">%</button>
                                 <button type="button" class="calc-op-btn calc-op-action" id="calcOpBackspace" title="Backspace">⌫</button>
                                 <button type="button" class="calc-op-btn calc-op-action" id="calcOpClear" title="Clear Formula">Clear</button>
+                            </div>
+                            <div class="calc-operators-pad" style="margin-top: 4px;">
+                                <button type="button" class="calc-op-btn" data-op="SUM(" title="Sum of fields: SUM(a, b)">SUM</button>
+                                <button type="button" class="calc-op-btn" data-op="AVG(" title="Average of fields: AVG(a, b)">AVG</button>
+                                <button type="button" class="calc-op-btn" data-op="MIN(" title="Minimum: MIN(a, b)">MIN</button>
+                                <button type="button" class="calc-op-btn" data-op="MAX(" title="Maximum: MAX(a, b)">MAX</button>
+                                <button type="button" class="calc-op-btn" data-op="ROUND(" title="Round: ROUND(val, 2)">ROUND</button>
                             </div>
                         </div>
 
