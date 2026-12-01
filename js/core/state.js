@@ -676,13 +676,21 @@ export function propagateFormulaToField(sourceField, targetField, allFields = st
     if (sourceField.calculationTaxRate !== undefined) targetField.calculationTaxRate = sourceField.calculationTaxRate;
     if (sourceField.calculationDiscountRate !== undefined) targetField.calculationDiscountRate = sourceField.calculationDiscountRate;
     if (sourceField.dataFormat) targetField.dataFormat = sourceField.dataFormat;
+    if (sourceField.currencySymbol !== undefined) targetField.currencySymbol = sourceField.currencySymbol;
+    if (sourceField.currencyPosition !== undefined) targetField.currencyPosition = sourceField.currencyPosition;
+    if (sourceField.currencyDecimals !== undefined) targetField.currencyDecimals = sourceField.currencyDecimals;
+    if (sourceField.decimalPlaces !== undefined) targetField.decimalPlaces = sourceField.decimalPlaces;
+    if (sourceField.numberFormat !== undefined) targetField.numberFormat = sourceField.numberFormat;
     if (sourceField.textAlignment) targetField.textAlignment = sourceField.textAlignment;
     targetField.readOnly = true;
+
+    const normalizeName = (s) => String(s || "").trim().toLowerCase().replace(/[^a-zA-Z0-9_-]/g, "_");
 
     // Helper to find relative mapped dependency field name
     const mapDependency = (srcDepName) => {
         if (!srcDepName) return "";
-        const srcDepField = allFields.find(f => (f.name || f.id) === srcDepName);
+        const normDep = normalizeName(srcDepName);
+        const srcDepField = allFields.find(f => (f.name || f.id) === srcDepName || normalizeName(f.name || f.id) === normDep);
 
         // Strategy 1: Number substitution (e.g. item_qty_1 -> item_qty_2)
         const srcNameMatch = (sourceField.name || "").match(/(\d+)/);
@@ -692,7 +700,7 @@ export function propagateFormulaToField(sourceField, targetField, allFields = st
             const tgtIdx = tgtNameMatch[1];
             if (srcDepName.includes(srcIdx)) {
                 const candidateName = srcDepName.replace(new RegExp(`(?<=^|[^0-9])${srcIdx}(?=[^0-9]|$)`, "g"), tgtIdx);
-                const found = allFields.find(f => (f.name || f.id) === candidateName);
+                const found = allFields.find(f => (f.name || f.id) === candidateName || normalizeName(f.name || f.id) === normalizeName(candidateName));
                 if (found) return found.name || found.id;
             }
         }
@@ -702,23 +710,27 @@ export function propagateFormulaToField(sourceField, targetField, allFields = st
             const relDx = srcDepField.x - sourceField.x;
             const targetY = targetField.y;
             const targetPage = targetField.page || 1;
-            // Find field on the target's row with matching relative dx
-            const rowFields = allFields.filter(f => (f.page || 1) === targetPage && Math.abs(f.y - targetY) < Math.max(24, targetField.height + 6));
-            const bestMatch = rowFields.find(f => Math.abs((f.x - targetField.x) - relDx) < 12);
-            if (bestMatch) return bestMatch.name || bestMatch.id;
+            const rowTolerance = Math.max(8, (targetField.height || 20) * 0.55);
+            // Find field on the target's row with closest matching relative dx
+            const rowFields = allFields
+                .filter(f => f.id !== targetField.id && (f.page || 1) === targetPage && Math.abs(f.y - targetY) <= rowTolerance)
+                .map(f => ({ field: f, dxErr: Math.abs((f.x - targetField.x) - relDx) }))
+                .filter(item => item.dxErr < 14)
+                .sort((a, b) => a.dxErr - b.dxErr);
+            if (rowFields.length > 0) return rowFields[0].field.name || rowFields[0].field.id;
         }
 
         // Strategy 3: Row-index offset matching
         if (srcDepField) {
             const depColSiblings = allFields
-                .filter(f => (f.page || 1) === (srcDepField.page || 1) && Math.abs(f.x - srcDepField.x) < 8)
+                .filter(f => (f.page || 1) === (srcDepField.page || 1) && Math.abs(f.x - srcDepField.x) < 12)
                 .sort((a, b) => a.y - b.y);
             const srcRowIdx = allFields
-                .filter(f => (f.page || 1) === (sourceField.page || 1) && Math.abs(f.x - sourceField.x) < 8)
+                .filter(f => (f.page || 1) === (sourceField.page || 1) && Math.abs(f.x - sourceField.x) < 12)
                 .sort((a, b) => a.y - b.y)
                 .findIndex(f => f.id === sourceField.id);
             const tgtRowIdx = allFields
-                .filter(f => (f.page || 1) === (targetField.page || 1) && Math.abs(f.x - targetField.x) < 8)
+                .filter(f => (f.page || 1) === (targetField.page || 1) && Math.abs(f.x - targetField.x) < 12)
                 .sort((a, b) => a.y - b.y)
                 .findIndex(f => f.id === targetField.id);
 
@@ -731,7 +743,7 @@ export function propagateFormulaToField(sourceField, targetField, allFields = st
     };
 
     // Apply mapping according to calculation type
-    if (sourceField.calculationType === "sum" || sourceField.calculationType === "prod") {
+    if (sourceField.calculationType === "sum" || sourceField.calculationType === "prod" || sourceField.calculationType === "avg" || sourceField.calculationType === "diff") {
         const srcTargets = Array.isArray(sourceField.calculationFields)
             ? sourceField.calculationFields
             : (sourceField.calculationFields ? String(sourceField.calculationFields).split(",").map(s => s.trim()).filter(Boolean) : []);
@@ -743,12 +755,13 @@ export function propagateFormulaToField(sourceField, targetField, allFields = st
     } else if (sourceField.calculationType === "custom") {
         let formula = sourceField.calculationFormula || "";
         const tokens = formula.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
-        const uniqueTokens = Array.from(new Set(tokens));
+        const uniqueTokens = Array.from(new Set(tokens)).filter(t => !FORMULA_RESERVED_IDENTIFIERS.has(t));
         uniqueTokens.forEach(tok => {
             const mapped = mapDependency(tok);
             if (mapped && mapped !== tok) {
+                const sanitizedMapped = mapped.replace(/[^a-zA-Z0-9_-]/g, "_");
                 const regex = new RegExp(`\\b${tok}\\b`, "g");
-                formula = formula.replace(regex, mapped);
+                formula = formula.replace(regex, sanitizedMapped);
             }
         });
         targetField.calculationFormula = formula;

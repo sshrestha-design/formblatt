@@ -1570,7 +1570,7 @@ export function initPropertiesPanel(onFieldUpdated, onFieldDeleted) {
         if (!field) return;
         const siblings = getVerticallyAlignedColumnSiblings(field, state.fields || []);
         siblings.forEach(s => {
-            const ov = document.getElementById(`field-${s.id}`);
+            const ov = document.getElementById(`overlay_${s.id}`);
             if (ov) ov.classList.add("calc-fill-down-preview");
         });
     });
