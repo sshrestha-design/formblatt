@@ -14,3 +14,6 @@ visual_diffs
 *.py
 requirements.txt
 *.log
+models/*.pt
+ffdnet
+*.zip

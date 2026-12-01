@@ -32,9 +32,6 @@
   ],
   "author": "Sagar Shrestha",
   "license": "AGPL-3.0-or-later",
-  "engines": {
-    "node": ">=20.0.0"
-  },
   "dependencies": {
     "@vercel/analytics": "^2.0.1"
   },

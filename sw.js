@@ -1,7 +1,7 @@
 // ── Formblatt Offline Service Worker (sw.js) ──────────────────────────
 // Enables 100% client-side offline execution (PWA) — works in Airplane Mode.
 
-const CACHE_NAME = "formblatt-cache-v3.15";
+const CACHE_NAME = "formblatt-cache-v3.16";
 const STATIC_ASSETS = [
     "/",
     "/index.html",
@@ -121,13 +121,15 @@ self.addEventListener("fetch", event => {
                 return networkResponse;
             })
             .catch(() => {
-                // Offline fallback from Cache Storage
-                return caches.match(event.request).then(cachedResponse => {
-                    if (cachedResponse) return cachedResponse;
-                    if (event.request.mode === "navigate") {
-                        return caches.match("/index.html") || caches.match("/");
-                    }
-                });
+                // Offline fallback from Cache Storage (ignoreSearch matches ?v=... URLs to pre-cached assets)
+                return caches.match(event.request)
+                    .then(cachedResponse => cachedResponse || caches.match(event.request, { ignoreSearch: true }))
+                    .then(cachedResponse => {
+                        if (cachedResponse) return cachedResponse;
+                        if (event.request.mode === "navigate") {
+                            return caches.match("/index.html") || caches.match("/");
+                        }
+                    });
             })
     );
 });
