@@ -897,7 +897,7 @@ export async function buildPdf(pdfBytesOrOptions = {}, maybeFields = null, maybe
                 const targets = Array.isArray(f.calculationFields)
                     ? f.calculationFields
                     : (f.calculationFields ? String(f.calculationFields).split(",").map(s => s.trim()).filter(Boolean) : []);
-                if (f.calculationType === "sum" || f.calculationType === "prod") {
+                if (f.calculationType === "sum" || f.calculationType === "prod" || f.calculationType === "avg" || f.calculationType === "diff") {
                     return targets.map(t => t.replace(/[^a-zA-Z0-9_-]/g, "_"));
                 }
                 if (f.calculationType === "tax" && f.calculationTaxBaseField) {
