@@ -10,7 +10,7 @@ export const ONNX_CONFIG = {
     localOrtPath: "/vendor/ort.all.min.js",
     ortCdn: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.all.min.js",
     modelUrl: "/models/FFDNet-L.quant.onnx",
-    fallbackModelUrl: "/models/FFDNet-L.onnx",
+    fallbackModelUrl: null,
     inputSize: 640,
     confThreshold: 0.20,
     iouThreshold: 0.45,
@@ -314,7 +314,10 @@ export async function detectNeuralFieldsOnCanvas(pageCanvas, pageNum = 1, viewpo
         const results = await session.run(feeds);
         const output = results[session.outputNames[0]];
 
-        if (!output || !output.data) return [];
+        if (!output || !output.data) {
+            try { inputTensor.dispose?.(); output?.dispose?.(); } catch {}
+            return [];
+        }
 
         const candidates = [];
         const [batch, numChannels, numBoxes] = output.dims; // e.g. [1, 7, 8400]
@@ -365,6 +368,7 @@ export async function detectNeuralFieldsOnCanvas(pageCanvas, pageNum = 1, viewpo
             }
         }
 
+        try { inputTensor.dispose?.(); output.dispose?.(); } catch {}
         return nonMaximumSuppression(candidates);
     } catch (err) {
         console.warn("Neural vision inference encountered an error:", err);

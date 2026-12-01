@@ -885,8 +885,8 @@ export function initEditorSubsystems() {
             if (stageErrors.ocr) {
                 showNoticeToast("OCR unavailable — scanned text was not read. Check your connection or add a vendor file.");
             }
-            if (stageErrors.onnx_neural) {
-                showNoticeToast("Neural vision stage skipped (model not loaded). Geometric detection only.");
+            if (stageErrors.ffdnet_onnx || stageErrors.onnx_neural) {
+                showNoticeToast("Neural vision stage skipped (model not loaded). Using geometric detection.");
             }
 
             if (count > 0) {

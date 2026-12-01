@@ -92,6 +92,28 @@ export const STAGES = [
     }
 ];
 
+async function runHeuristicStages(context, rawPageCandidates, pipelineTelemetry) {
+    for (const stage of STAGES) {
+        if (stage.condition && !stage.condition(context)) {
+            continue;
+        }
+        pipelineTelemetry.stagesAttempted.push(stage.name);
+        try {
+            const fields = await stage.detect(context);
+            const validFields = (fields || []).map(f => {
+                if (!f.detectedBy) f.detectedBy = stage.name;
+                return f;
+            });
+            rawPageCandidates.push(...validFields);
+            pipelineTelemetry.countsByStage[stage.name] = (pipelineTelemetry.countsByStage[stage.name] || 0) + validFields.length;
+            pipelineTelemetry.stagesSucceeded.push(stage.name);
+        } catch (stageErr) {
+            pipelineTelemetry.stageErrors[stage.name] = stageErr.message;
+            console.warn(`Detection stage '${stage.name}' failed:`, stageErr);
+        }
+    }
+}
+
 export async function detectFormFieldsFromDoc(pdfDoc, options = {}) {
     if (!pdfDoc) return { fields: [], totalCount: 0, autoAccepted: 0, reviewCount: 0, pages: [] };
 
@@ -258,36 +280,9 @@ export async function detectFormFieldsFromDoc(pdfDoc, options = {}) {
                 }
             }
 
-            // 2.5 Heuristic Detection Stages (Blocked in browser runtime to test pure FFDNet-L vision model)
-            const isNodeTestEnv = typeof process !== "undefined" && Boolean(process?.versions?.node) && (typeof window === "undefined" || !globalThis.window);
-            const shouldRunHeuristics = isNodeTestEnv ? !options.disableHeuristics : Boolean(options.enableHeuristics);
-            if (shouldRunHeuristics) {
-                for (const stage of STAGES) {
-                    if (stage.condition && !stage.condition(context)) {
-                        continue;
-                    }
-                    pipelineTelemetry.stagesAttempted.push(stage.name);
-                    try {
-                        const fields = await stage.detect(context);
-                        const validFields = (fields || []).map(f => {
-                            if (!f.detectedBy) f.detectedBy = stage.name;
-                            return f;
-                        });
-                        rawPageCandidates.push(...validFields);
-                        pipelineTelemetry.countsByStage[stage.name] = (pipelineTelemetry.countsByStage[stage.name] || 0) + validFields.length;
-                        pipelineTelemetry.stagesSucceeded.push(stage.name);
-                    } catch (stageErr) {
-                        pipelineTelemetry.stageErrors[stage.name] = stageErr.message;
-                        console.warn(`Detection stage '${stage.name}' failed:`, stageErr);
-                    }
-                }
-            } else {
-                pipelineTelemetry.stagesSkipped.push("heuristics_blocked");
-                console.log("[Detection] Heuristic detection pipeline is BLOCKED. Running FFDNet-L vision model only.");
-            }
-
-            // 3. In-Browser FFDNet-L Neural Vision Detector (WASM / WebGPU via ONNX Runtime Web)
+            // 2.5 In-Browser FFDNet-L Neural Vision Detector (WASM / WebGPU via ONNX Runtime Web)
             // Activates automatically when local Python sidecar is offline (e.g. on Vercel deployment)
+            let onnxFieldCount = 0;
             const shouldRunOnnx = !sidecarRan && typeof document !== "undefined" && options.useNeural !== false;
             if (shouldRunOnnx) {
                 pipelineTelemetry.stagesAttempted.push("ffdnet_onnx");
@@ -295,30 +290,48 @@ export async function detectFormFieldsFromDoc(pdfDoc, options = {}) {
                     options.onProgress(`Running FFDNet-L vision model on page ${pageNum}...`, 30);
                 }
                 try {
-                    const { detectNeuralFieldsOnCanvas } = await import("../onnx-detector.js");
-                    const renderScale = 1.5;
-                    const renderViewport = page.getViewport({ scale: renderScale });
-                    const renderCanvas = document.createElement("canvas");
-                    renderCanvas.width = renderViewport.width;
-                    renderCanvas.height = renderViewport.height;
-                    const renderCtx = renderCanvas.getContext("2d", { willReadFrequently: true });
-                    await page.render({ canvasContext: renderCtx, viewport: renderViewport }).promise;
+                    const { getOnnxSession, detectNeuralFieldsOnCanvas, ONNX_CONFIG } = await import("../onnx-detector.js");
+                    const session = await getOnnxSession(ONNX_CONFIG.modelUrl, options.onProgress);
+                    if (!session) {
+                        pipelineTelemetry.stageErrors["ffdnet_onnx"] = "ONNX session unavailable";
+                    } else {
+                        const renderScale = 1.5;
+                        const renderViewport = page.getViewport({ scale: renderScale });
+                        const renderCanvas = document.createElement("canvas");
+                        renderCanvas.width = renderViewport.width;
+                        renderCanvas.height = renderViewport.height;
+                        const renderCtx = renderCanvas.getContext("2d", { willReadFrequently: true });
+                        await page.render({ canvasContext: renderCtx, viewport: renderViewport }).promise;
 
-                    const rawNeural = await detectNeuralFieldsOnCanvas(renderCanvas, pageNum, viewport, options.onProgress);
-                    if (rawNeural && rawNeural.length > 0) {
-                        const neuralFields = enrichNeuralFieldsWithText(rawNeural, rawBlocks, usedNames, pageNum);
-                        for (const nf of neuralFields) {
-                            nf.detectedBy = "ffdnet-l";
+                        const rawNeural = await detectNeuralFieldsOnCanvas(renderCanvas, pageNum, viewport, options.onProgress);
+                        if (rawNeural && rawNeural.length > 0) {
+                            const neuralFields = enrichNeuralFieldsWithText(rawNeural, rawBlocks, usedNames, pageNum);
+                            for (const nf of neuralFields) {
+                                nf.detectedBy = "ffdnet-l";
+                            }
+                            rawPageCandidates.push(...neuralFields);
+                            onnxFieldCount = neuralFields.length;
+                            pipelineTelemetry.countsByStage["ffdnet-l"] = (pipelineTelemetry.countsByStage["ffdnet-l"] || 0) + neuralFields.length;
+                            pipelineTelemetry.stagesSucceeded.push("ffdnet_onnx");
+                            console.log(`[Detection] In-browser FFDNet-L (ONNX) detected ${neuralFields.length} fields on page ${pageNum}.`);
                         }
-                        rawPageCandidates.push(...neuralFields);
-                        pipelineTelemetry.countsByStage["ffdnet-l"] = (pipelineTelemetry.countsByStage["ffdnet-l"] || 0) + neuralFields.length;
-                        pipelineTelemetry.stagesSucceeded.push("ffdnet_onnx");
-                        console.log(`[Detection] In-browser FFDNet-L (ONNX) detected ${neuralFields.length} fields on page ${pageNum}.`);
                     }
                 } catch (neuralErr) {
                     pipelineTelemetry.stageErrors["ffdnet_onnx"] = neuralErr.message;
                     console.warn("[Detection] In-browser FFDNet-L neural vision inference failed:", neuralErr);
                 }
+            }
+
+            // 3. Heuristic Detection Stages (always runs in Node tests unless disabled, and runs as automatic fallback in browser when vision models yield 0 fields)
+            const isNodeTestEnv = typeof process !== "undefined" && Boolean(process?.versions?.node) && (typeof window === "undefined" || !globalThis.window);
+            const neuralProducedFields = sidecarRan || onnxFieldCount > 0;
+            const shouldRunHeuristics = isNodeTestEnv
+                ? !options.disableHeuristics
+                : (Boolean(options.enableHeuristics) || (!neuralProducedFields && options.disableHeuristics !== true));
+            if (shouldRunHeuristics) {
+                await runHeuristicStages(context, rawPageCandidates, pipelineTelemetry);
+            } else {
+                pipelineTelemetry.stagesSkipped.push("heuristics_skipped");
             }
 
             // 4. Quality-Dependent Non-Maximum Suppression (NMS)
@@ -449,7 +462,6 @@ export async function autoDetectFields(scope = "current", options = {}) {
     const minConfidence = typeof options.minConfidence === "number" ? options.minConfidence : CONFIDENCE.ACCEPT;
 
     const result = await detectFormFieldsFromDoc(state.pdfDoc, {
-        disableHeuristics: true,
         ...options,
         minConfidence,
         pageNumber: pagesToScan,

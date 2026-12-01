@@ -21,6 +21,9 @@ let lastHealthCheckTime = 0;
  * Caches result for 3 seconds to prevent excessive connection attempts.
  */
 export async function isSidecarAvailable(forceRefresh = false) {
+    if (typeof window !== "undefined" && window.location?.protocol === "https:") {
+        return { available: false };
+    }
     const now = Date.now();
     if (!forceRefresh && cachedSidecarStatus !== null && (now - lastHealthCheckTime < 3000)) {
         return cachedSidecarStatus;
